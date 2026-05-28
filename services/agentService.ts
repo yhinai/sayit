@@ -1,6 +1,6 @@
 import { DEFAULT_CONFIG, MODELS } from '../constants';
 import { AppConfig, Message } from '../types';
-import { streamResponse, callGoogleWithGrounding } from './llmService';
+import { streamResponse, callOpenAIWithSearch } from './llmService';
 
 // Types for Agent Reasoning
 export interface AgentStep {
@@ -34,7 +34,7 @@ export const planResearch = async (
 
     Create a step-by-step plan to answer this goal rigorously.
     Available Tools:
-    - "search": Web search for current info using Google Search.
+    - "search": Web search for current info using OpenAI search.
     - "answer": Synthesize final answer (always the last step).
 
     CRITICAL: Output ONLY valid JSON in this format:
@@ -51,7 +51,7 @@ export const planResearch = async (
     // We use a temporary config with JSON mode if possible, or just raw text
     // For now, we'll try to extract JSON from the text stream
     await streamResponse(
-        { ...config, model: MODELS.FAST }, // Use fast model for planning
+        { ...config, model: MODELS.OPENAI_FAST }, // Use the fast OpenAI model for planning.
         [],
         prompt,
         (chunk) => { jsonStr += chunk; }
@@ -76,14 +76,13 @@ export const planResearch = async (
 
 /**
  * Execute a single step in the research plan.
- * Search steps now use Gemini's native Google Search grounding for better results and citations.
+ * Search steps use the OpenAI-only chat proxy so provider keys stay server-side.
  */
 export const executeStep = async (step: AgentStep): Promise<string> => {
     switch (step.action) {
         case 'search':
-            // Use Gemini with Google Search grounding
             let result = '';
-            await callGoogleWithGrounding(
+            await callOpenAIWithSearch(
                 step.query || '',
                 (chunk) => { result += chunk; }
             );

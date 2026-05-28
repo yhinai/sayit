@@ -4,7 +4,7 @@
  */
 
 import Dexie, { Table } from 'dexie';
-import { ChatSession, Message, Note, HiveTransmission } from '../types';
+import { ChatSession, Message, Note, HiveTransmission, CanvasSnapshot } from '../types';
 
 // --- Database Schema ---
 
@@ -28,6 +28,7 @@ class BetterSearchDB extends Dexie {
   syllabus!: Table<SyllabusData>;
   hive_transmissions!: Table<HiveTransmission>;
   users!: Table<User>;
+  canvas_snapshots!: Table<CanvasSnapshot>;
 
   constructor() {
     super('betterSearch_db');
@@ -38,6 +39,15 @@ class BetterSearchDB extends Dexie {
       syllabus: 'id, username',
       hive_transmissions: 'id, recipient, timestamp',
       users: 'username'
+    });
+    this.version(2).stores({
+      chats: 'id, username, timestamp',
+      messages: 'id, chatId, role, timestamp',
+      notes: 'id, username, title',
+      syllabus: 'id, username',
+      hive_transmissions: 'id, recipient, timestamp',
+      users: 'username',
+      canvas_snapshots: 'id, username, timestamp'
     });
   }
 }
@@ -103,6 +113,33 @@ export const getMessagesByChatId = async (chatId: string): Promise<Message[]> =>
   }
 };
 
+export const searchChatHistory = async (username: string, query: string): Promise<Array<{ id: string; title: string; content: string; timestamp?: number }>> => {
+  try {
+    const lowerQ = query.toLowerCase();
+    const sessions = await getChatSessions(username);
+    const results: Array<{ id: string; title: string; content: string; timestamp?: number }> = [];
+
+    for (const session of sessions) {
+      const messages = await getMessagesByChatId(session.id);
+      const matchingMessages = messages.filter((message) => message.text.toLowerCase().includes(lowerQ));
+      if (session.title.toLowerCase().includes(lowerQ) || matchingMessages.length) {
+        results.push({
+          id: session.id,
+          title: session.title,
+          content: matchingMessages.length
+            ? matchingMessages.slice(0, 3).map((message) => message.text).join('\n\n')
+            : messages.slice(-3).map((message) => message.text).join('\n\n'),
+          timestamp: session.timestamp,
+        });
+      }
+    }
+
+    return results;
+  } catch (e) {
+    return [];
+  }
+};
+
 export const updateChatTitle = async (chatId: string, title: string) => {
   try {
     await db.chats.update(chatId, { title });
@@ -158,6 +195,38 @@ export const searchNotes = async (username: string, query: string): Promise<Note
     );
   } catch (e) {
     return [];
+  }
+};
+
+// --- Canvas Snapshot Operations ---
+
+export const saveCanvasSnapshot = async (snapshot: CanvasSnapshot, username: string): Promise<CanvasSnapshot | null> => {
+  try {
+    const scopedSnapshot: CanvasSnapshot = { ...snapshot, username };
+    await db.canvas_snapshots.put(scopedSnapshot);
+    return scopedSnapshot;
+  } catch (e) {
+    console.error("Failed to save canvas snapshot", e);
+    return null;
+  }
+};
+
+export const getCanvasSnapshots = async (username: string): Promise<CanvasSnapshot[]> => {
+  try {
+    return await db.canvas_snapshots.where('username').equals(username).reverse().sortBy('timestamp');
+  } catch (e) {
+    return [];
+  }
+};
+
+export const deleteCanvasSnapshot = async (id: string, username: string) => {
+  try {
+    const snapshot = await db.canvas_snapshots.get(id);
+    if (snapshot?.username === username) {
+      await db.canvas_snapshots.delete(id);
+    }
+  } catch (e) {
+    console.error("Failed to delete canvas snapshot", e);
   }
 };
 

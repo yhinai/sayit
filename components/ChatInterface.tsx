@@ -1,58 +1,41 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_CONFIG, MODES, MODELS } from '../constants';
+import { DEFAULT_CONFIG, MODES, MODELS, PROVIDERS } from '../constants';
 import { Message, AppConfig, Attachment } from '../types';
 import { streamResponse, generateTitle } from '../services/llmService';
 import { planResearch, executeStep, AgentStep } from '../services/agentService';
 import { createChatSession, saveMessage, getMessagesByChatId, updateChatTitle, saveNote, getChatSessions, getHiveTransmissions } from '../services/dbService';
 import { useTheme } from './ThemeProvider';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import MessageList from './MessageList';
-import InputArea from './InputArea';
-import DropZone from './DropZone';
-
-import CommandPalette from './CommandPalette';
-
-// Lazy load modals for better performance
-const SettingsModal = lazy(() => import('./SettingsModal'));
-const SvgModal = lazy(() => import('./SvgModal'));
-const HistoryModal = lazy(() => import('./HistoryModal'));
-const NotesModal = lazy(() => import('./NotesModal'));
-const SyllabusModal = lazy(() => import('./SyllabusModal'));
-const HiveModal = lazy(() => import('./HiveModal'));
-const LiveInterface = lazy(() => import('./LiveInterface'));
-
-// Loading fallback for modals
-const ModalLoader = () => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-md modal-overlay"
-  >
-    <div className="flex items-center gap-3">
-      <div className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--accent-cyan)' }}></div>
-      <div className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--accent-cyan)', animationDelay: '0.1s' }}></div>
-      <div className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--accent-cyan)', animationDelay: '0.2s' }}></div>
-    </div>
-  </div>
-);
+import { CanvasProvider } from '../context/CanvasContext';
+import FlowWorkspace from './sayit/FlowWorkspace';
 
 interface ChatInterfaceProps {
   username: string;
   onLogout: () => void;
 }
 
-const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => {
+const normalizeConfig = (config: AppConfig): AppConfig => {
+  const staleModels = new Set([
+    'gemini-3-pro-preview',
+    'gemini-3-flash-preview',
+    'gemini-3.1-pro-preview',
+    'gemini-3.1-flash-lite',
+  ]);
+
+  return {
+    ...config,
+    provider: PROVIDERS.OPENAI,
+    apiKey: '',
+    model: !config.model || staleModels.has(config.model) ? MODELS.OPENAI_PRIMARY : config.model,
+  };
+};
+
+const ChatInterface: React.FC<ChatInterfaceProps> = ({ username }) => {
   const queryClient = useQueryClient(); // Keep for mutation logic if needed, or remove if unused 
-  const { theme, toggleTheme } = useTheme();
+  const { toggleTheme } = useTheme();
   const [input, setInput] = useState('');
-  const [modalSvg, setModalSvg] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
-  const [showSyllabus, setShowSyllabus] = useState(false);
-  const [showHive, setShowHive] = useState(false);
-  const [showLive, setShowLive] = useState(false);
-  const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
 
   // Abort Controller for stopping generation
@@ -61,11 +44,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
   // Load config
   const [config, setConfig] = useState<AppConfig>(() => {
     const saved = localStorage.getItem('bettersearch_config');
-    // Ensure we start with default model if local storage is stale or empty
     const parsed = saved ? JSON.parse(saved) : DEFAULT_CONFIG;
-    // Migration: If config has old thinking model, update it? 
-    // We'll let user toggle it manually or rely on default if missing.
-    return parsed;
+    return normalizeConfig(parsed);
   });
 
   // Save config whenever it changes
@@ -86,17 +66,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
     });
   }, [username]);
 
-  const hiveMessages = useLiveQuery(() => getHiveTransmissions(username), [username]) || [];
-
   // Close any open modal
   const closeAllModals = () => {
-    setShowSettings(false);
-    setShowHistory(false);
-    setShowNotes(false);
-    setShowSyllabus(false);
-    setShowHive(false);
-    setShowLive(false);
-    setModalSvg(null);
+    // FlowWorkspace owns docked panels and modal state.
   };
 
   const handleNewSession = async () => {
@@ -122,7 +94,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
   const toggleModel = () => {
     setConfig(prev => ({
       ...prev,
-      model: prev.model === MODELS.GEMINI_3 ? MODELS.GEMINI_FLASH : MODELS.GEMINI_3
+      model: prev.model === MODELS.OPENAI_PRIMARY ? MODELS.OPENAI_FAST : MODELS.OPENAI_PRIMARY
     }));
   };
 
@@ -293,15 +265,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
     const updatedHistory = [...currentMsgs, userMsg];
 
     // Handle Deep Research
-    if (config.isDeepResearch) {
-      const finalText = await handleDeepResearch(userText, chatId, currentMsgs, signal || new AbortController().signal);
-      const finalMsg = { ...aiMsg, text: finalText };
-      await saveMessage(finalMsg);
-      setUpdateTrigger(prev => prev + 1);
-      setStreamingMessage(null);
-      return finalMsg;
-    }
-
     // Standard Logic
     if (isCompare) {
       let fullTextA = '';
@@ -474,7 +437,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
   const handleSyllabusFork = async (topicTitle: string) => {
     const newSession = await createChatSession(username, `Study: ${topicTitle}`);
     setCurrentChatId(newSession.id);
-    setShowSyllabus(false);
 
     setTimeout(() => {
       chatMutation.mutate({
@@ -486,238 +448,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ username, onLogout }) => 
   };
 
   return (
-    <div className="flex flex-col h-screen w-[95%] md:w-[90%] mx-auto p-4 md:p-8 font-mono relative">
-
-      {/* Vertical Status Line */}
-      <div className="fixed left-6 top-1/2 -translate-y-1/2 z-20 hidden md:flex items-center justify-center w-0 h-0 mix-blend-difference">
-        <div className="-rotate-90 whitespace-nowrap text-xs text-white/30 tracking-[0.3em] select-none uppercase font-bold">
-          System_Ready // {username} // {config.mode}
-        </div>
-      </div>
-
-      {/* Command Palette */}
-      <CommandPalette
-        open={showCommandPalette}
-        onOpenChange={setShowCommandPalette}
+    <CanvasProvider>
+      <FlowWorkspace
+        username={username}
         config={config}
-        actions={{
-          toggleTheme,
-          clearChat: () => handleNewSession(), // Start new session effectively clears current view
-          toggleSocratic: toggleMode,
-          toggleDeepResearch: () => setConfig(prev => ({ ...prev, isDeepResearch: !prev.isDeepResearch })),
-          openSettings: () => setShowSettings(true),
-          openHive: () => setShowHive(true),
-          openLive: () => setShowLive(true),
-        }}
+        setConfig={setConfig}
+        handleNewSession={handleNewSession}
+        handleSelectChat={handleSelectChat}
+        handleSyllabusFork={handleSyllabusFork}
       />
-
-      {/* Minimalist Status Bar (Top Left) */}
-      <div className="absolute top-4 left-4 md:left-8 z-20 flex gap-4 items-center animate-in fade-in duration-700">
-        <div className="flex flex-col">
-          <h1 className="text-xl font-bold tracking-tighter leading-none" style={{ color: 'var(--text-primary)' }}>BetterSearch :: GOOGLE</h1>
-          <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest opacity-50">
-            <span>//</span>
-            <span>GOOGLE</span>
-            <span>//</span>
-            <span>{config.mode}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Minimalist Controls (Top Right) */}
-      <div className="absolute top-4 right-4 md:right-8 z-20 flex gap-2 md:gap-3 items-center">
-
-        {/* Deep Research Toggle */}
-        <button
-          onClick={() => setConfig(prev => ({ ...prev, isDeepResearch: !prev.isDeepResearch }))}
-          className={`h-8 px-3 rounded-full flex items-center gap-2 hover:opacity-80 transition-all ${config.isDeepResearch ? 'ring-1 ring-green-500/50' : ''}`}
-          style={{
-            borderWidth: '1px',
-            borderStyle: 'solid',
-            borderColor: config.isDeepResearch ? 'rgb(74, 222, 128)' : 'var(--border-primary)',
-            color: config.isDeepResearch ? 'rgb(74, 222, 128)' : 'var(--text-secondary)'
-          }}
-          title="Toggle Deep Research"
-        >
-          <i className="fa-solid fa-microscope text-xs"></i>
-          <span className="text-[10px] font-bold tracking-widest uppercase">DEEP</span>
-        </button>
-
-        {/* Hive Mind */}
-        <button
-          onClick={() => setShowHive(true)}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary relative"
-          title="Hive Mind"
-        >
-          <i className="fa-solid fa-users-rays"></i>
-          {hiveMessages.length > 0 && <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-accent-green"></span>}
-        </button>
-
-
-        {/* History / Knowledge */}
-        <button
-          onClick={() => setShowHistory(true)}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary"
-          title="History"
-        >
-          <i className="fa-solid fa-clock-rotate-left"></i>
-        </button>
-
-        {/* Notes (Knowledge) */}
-        <button
-          onClick={() => setShowNotes(true)}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary"
-          title="Knowledge Notes"
-        >
-          <i className="fa-solid fa-book-journal-whills"></i>
-        </button>
-
-        {/* Theme Toggle */}
-        <button
-          onClick={toggleTheme}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary"
-          title="Toggle Theme"
-        >
-          <i className={`fa-solid ${theme === 'dark' ? 'fa-sun' : 'fa-moon'}`}></i>
-        </button>
-
-        {/* Command Palette */}
-        <button
-          onClick={() => setShowCommandPalette(true)}
-          className="h-8 px-2 flex items-center gap-1.5 rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary"
-          title="Command Palette (⌘K)"
-        >
-          <i className="fa-solid fa-terminal text-xs"></i>
-          <span className="text-[10px] font-bold tracking-wider">⌘K</span>
-        </button>
-
-        {/* Voice Interface Trigger */}
-        <button
-          onClick={() => setShowLive(true)}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-cyan-400 animate-pulse"
-          title="Start Voice Session"
-        >
-          <i className="fa-solid fa-microphone"></i>
-        </button>
-
-        {/* Settings */}
-        <button
-          onClick={() => setShowSettings(true)}
-          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5 transition-all text-theme-secondary hover:text-theme-primary"
-          title="Settings"
-        >
-          <i className="fa-solid fa-cog"></i>
-        </button>
-
-
-      </div>
-
-      {/* Modals */}
-      {/* Lazy-loaded Modals with Suspense */}
-      <Suspense fallback={<ModalLoader />}>
-        {showSettings && (
-          <SettingsModal
-            config={config}
-            setConfig={setConfig}
-            onClose={() => setShowSettings(false)}
-          />
-        )}
-
-        {showHistory && (
-          <HistoryModal
-            username={username}
-            onClose={() => setShowHistory(false)}
-            onSelectChat={handleSelectChat}
-            onNewChat={handleNewSession}
-          />
-        )}
-
-        {showNotes && (
-          <NotesModal
-            username={username}
-            onClose={() => setShowNotes(false)}
-            onSvgClick={setModalSvg}
-            config={config}
-          />
-        )}
-
-        {showSyllabus && (
-          <SyllabusModal
-            username={username}
-            onClose={() => setShowSyllabus(false)}
-            config={config}
-            onSvgClick={setModalSvg}
-            onFork={handleSyllabusFork}
-          />
-        )}
-
-        {showHive && (
-          <HiveModal
-            username={username}
-            onClose={() => setShowHive(false)}
-            onSvgClick={setModalSvg}
-          />
-        )}
-
-        {showLive && (
-          <LiveInterface
-            config={config}
-            onClose={() => setShowLive(false)}
-            username={username}
-            currentMode={config.mode}
-            isDeepResearch={config.isDeepResearch}
-            handlers={{
-              onNewSession: handleNewSession,
-              onToggleMode: toggleMode,
-              onToggleTheme: toggleTheme,
-              onToggleDeepResearch: () => setConfig(prev => ({ ...prev, isDeepResearch: !prev.isDeepResearch })),
-              onShowHistory: () => { setShowLive(false); setShowHistory(true); },
-              onShowNotes: () => { setShowLive(false); setShowNotes(true); },
-              onShowSettings: () => { setShowLive(false); setShowSettings(true); },
-              onShowSyllabus: () => { setShowLive(false); setShowSyllabus(true); },
-              onShowHive: () => { setShowLive(false); setShowHive(true); },
-              onStop: handleStop,
-              onSendMessage: (msg) => { setShowLive(false); setInput(msg); handleSend(); },
-              onTriggerVisual: setModalSvg,
-              onLogout: onLogout,
-            }}
-          />
-        )}
-
-        {modalSvg && (
-          <SvgModal
-            content={modalSvg}
-            onClose={() => setModalSvg(null)}
-          />
-        )}
-      </Suspense>
-
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto mb-16 pr-2 no-scrollbar">
-        <MessageList
-          messages={displayMessages}
-          isLoading={chatMutation.isPending}
-          onSvgClick={setModalSvg}
-          onArchive={handleArchive}
-          onBranch={handleBranch}
-          config={config}
-        />
-      </div>
-
-      {/* Input Area */}
-      <InputArea
-        input={input}
-        setInput={setInput}
-        elevenLabsApiKey={config.elevenLabsApiKey || import.meta.env.VITE_ELEVENLABS_API_KEY}
-        handleSend={handleSend}
-        isLoading={chatMutation.isPending}
-        processTime={processTime}
-        mode={config.mode}
-        onStop={handleStop}
-        onRegenerate={handleRegenerate}
-        hasHistory={messages.length > 0}
-      />
-    </div>
+    </CanvasProvider>
   );
 };
 

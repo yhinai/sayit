@@ -1,6 +1,6 @@
 {
-  "name": "betterSearch: AI Knowledge Base",
-  "description": "A collaborative student network where personal LLMs coexist. Features deep thinking for complex study, image generation/editing for visual notes, and real-time voice collaboration.",
+  "name": "sayit: Voice Canvas",
+  "description": "An OpenAI-powered voice-to-canvas workspace for turning spoken ideas, notes, and research into live diagrams.",
   "requestFramePermissions": [
     "microphone"
   ]

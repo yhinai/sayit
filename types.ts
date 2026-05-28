@@ -29,6 +29,62 @@ export interface Note {
   timestamp: number;
 }
 
+export type DiagramNodeType = 'client' | 'server' | 'database' | 'queue' | 'class' | 'user' | 'note' | 'svg' | 'image' | 'text';
+
+export type DiagramNodeStatus = 'idle' | 'processing' | 'active' | 'error' | 'risk';
+
+export type DiagramNodeVisualStyle = 'default' | 'risk' | 'idea' | 'source';
+
+export interface DiagramNodeSource {
+  type: 'note' | 'history' | 'research' | 'snapshot' | 'manual';
+  id?: string;
+  title?: string;
+}
+
+export interface DiagramNode {
+  id: string;
+  type: DiagramNodeType;
+  label: string;
+  description?: string;
+  content?: string;
+  x: number;
+  y: number;
+  color?: string;
+  size?: number;
+  status?: DiagramNodeStatus;
+  visualStyle?: DiagramNodeVisualStyle;
+  noteId?: string;
+  source?: DiagramNodeSource;
+}
+
+export interface DiagramEdge {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+}
+
+export interface LogMessage {
+  id: string;
+  message?: string;
+  text?: string;
+  timestamp: number | string;
+  type?: 'info' | 'success' | 'warn' | 'error' | 'command';
+  source?: 'system' | 'voice' | 'tool' | 'canvas' | 'knowledge' | 'webrtc' | 'openai' | 'token-server' | 'realtime';
+  payload?: unknown;
+}
+
+export interface CanvasSnapshot {
+  id: string;
+  username: string;
+  title: string;
+  summary?: string;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  logs?: LogMessage[];
+  timestamp: number;
+}
+
 export interface AppConfig {
   provider: string;
   apiKey: string;
@@ -37,9 +93,6 @@ export interface AppConfig {
   mode: 'direct' | 'socratic';
   systemInstruction?: string;
   isDeepResearch?: boolean;
-  // ElevenLabs Voice Configuration
-  elevenLabsApiKey?: string;
-  elevenLabsAgentId?: string;
 }
 
 export interface QuizQuestion {

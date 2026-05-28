@@ -1,16 +1,14 @@
 {
-  "name": "bettersearch",
+  "name": "sayit",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/start-dev.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@elevenlabs/react": "^0.12.3",
-    "@google/genai": "^1.31.0",
     "@tanstack/react-query": "5",
     "cmdk": "^1.1.1",
     "d3": "^7.9.0",
